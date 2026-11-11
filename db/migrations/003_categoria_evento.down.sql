@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS evento;
+DROP TABLE IF EXISTS categoria;

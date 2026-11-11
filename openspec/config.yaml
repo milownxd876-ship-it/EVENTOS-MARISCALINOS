@@ -1,0 +1,24 @@
+schema: spec-driven
+
+context: |
+  Proyecto: Eventos Mariscalinos (Colegio Mariscal Cáceres).
+  Usuarios: Estudiantes (principales), docentes y administradores; externos en eventos abiertos.
+  Problema: Falta de un canal digital centralizado para difundir eventos escolares y gestionar inscripciones con cupos y fechas límite.
+  Tecnologías: Stack web open source (React en frontend, Node.js en backend, base de datos relacional SQL y Git).
+  Alcance MVP:
+  - Autenticación y roles: Cuenta institucional para estudiantes y permisos de administración para docentes/directivos.
+  - Portada y catálogo: Exploración de eventos próximos/destacados con búsqueda y filtros por categoría, fecha y estado.
+  - Ficha de evento: Detalles completos, fechas límite estrictas y conteo de cupos disponibles en tiempo real.
+  - Inscripción y cancelación: Reserva inmediata de vacante y cancelación anticipada con liberación automática de cupo.
+  - Gestión administrativa: Creación, edición y eliminación de eventos escolares.
+  - Perfil y constancia: Historial de inscripciones del estudiante y comprobante descargable/imprimible en PDF.
+
+rules:
+  proposal:
+    - Redactar toda la propuesta y documentación en español sencillo y accesible para nivel secundaria.
+    - No incluir ni proponer funcionalidades fuera del alcance delimitado para el MVP escolar.
+  specs:
+    - Formular cada requisito funcional con al menos un escenario verificable en formato WHEN/THEN.
+    - Alinear los contratos de datos y entidades estrictamente al Modelo Entidad-Relación documentado.
+  tasks:
+    - Desglosar la implementación en tareas técnicas atómicas con estimación máxima de 2 horas.
