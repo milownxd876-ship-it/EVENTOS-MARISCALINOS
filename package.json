@@ -14,9 +14,15 @@
     "db:migrate": "node scripts/migrate.js up",
     "db:rollback": "node scripts/migrate.js down",
     "db:seed": "node scripts/seed.js",
+    "seed:asistentes": "node scripts/seed-asistentes.js",
+    "seed:demo": "node scripts/seed-eventos-demo.js",
     "db:backup": "node scripts/backup.js",
     "verify": "node scripts/verify.js",
-    "test": "node --test tests/*.test.js"
+    "db:init": "node src/config/initDb.js",
+    "test:unit": "node --test --test-force-exit tests/unit/cupos.test.js tests/unit/uploadImage.test.js tests/unit/auth.test.js tests/csvSerializer.test.js",
+    "test:integration": "node --test --test-force-exit tests/integration/auth-registro.test.js tests/integration/eventos-afiches.test.js tests/integration/inscripciones.test.js tests/integration/historial-nomina.test.js tests/exportarAsistencia.test.js tests/integration/asistentes-login.test.js tests/integration/registro-datos-espanol.test.js tests/integration/inscripcion-asistentes.test.js",
+    "test:e2e": "node --test --test-force-exit tests/e2e/estudiante-flujo.test.js tests/e2e/admin-flujo.test.js tests/e2e/externo-flujo.test.js tests/e2e/docente-flujo.test.js",
+    "test": "node --test --test-force-exit tests/mvp.test.js tests/inscripcion-cupos.test.js tests/auth-registro.test.js tests/afiches.test.js tests/historial-inscritos.test.js tests/csvSerializer.test.js tests/exportarAsistencia.test.js tests/unit/cupos.test.js tests/unit/uploadImage.test.js tests/unit/auth.test.js tests/integration/auth-registro.test.js tests/integration/eventos-afiches.test.js tests/integration/inscripciones.test.js tests/integration/historial-nomina.test.js tests/integration/asistentes-login.test.js tests/integration/registro-datos-espanol.test.js tests/integration/inscripcion-asistentes.test.js tests/e2e/estudiante-flujo.test.js tests/e2e/admin-flujo.test.js tests/e2e/externo-flujo.test.js tests/e2e/docente-flujo.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

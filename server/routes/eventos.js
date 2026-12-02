@@ -2,6 +2,23 @@ import { Router } from 'express';
 import { pool, withTransaction } from '../db.js';
 import { authRequired, requireRole } from '../auth.js';
 import { SELECT_EVENTOS, obtenerEvento, fechaLimiteVencida } from '../cupos.js';
+import { guardarAficheEvento } from '../utils/uploadImage.js';
+import { serializarCsv } from '../utils/csvSerializer.js';
+
+export async function calcularCupos(idEvento, client = pool) {
+  const { rows } = await client.query(
+    `SELECT e.cupo_maximo,
+            COUNT(i.id_inscripcion) FILTER (WHERE i.estado = 'confirmada')::int AS cupos_ocupados,
+            (e.cupo_maximo - COUNT(i.id_inscripcion) FILTER (WHERE i.estado = 'confirmada'))::int AS cupos_disponibles
+       FROM evento e
+       LEFT JOIN inscripcion i ON i.id_evento = e.id_evento
+      WHERE e.id_evento = $1
+      GROUP BY e.id_evento`,
+    [idEvento],
+  );
+  if (!rows.length) return null;
+  return rows[0];
+}
 
 const router = Router();
 
@@ -73,6 +90,88 @@ router.get('/', async (req, res) => {
   res.json({ eventos: rows });
 });
 
+router.get('/historial', async (req, res) => {
+  const { rows } = await pool.query(
+    `${SELECT_EVENTOS}
+     WHERE e.fecha_fin < NOW() OR (e.fecha_fin IS NULL AND e.fecha_inicio < NOW()) OR e.estado = 'finalizado'
+     GROUP BY e.id_evento, c.nombre
+     ORDER BY e.fecha_inicio DESC`
+  );
+  res.json({ eventos: rows });
+});
+
+router.get('/:id/inscritos', authRequired, requireRole('administrador', 'docente'), async (req, res) => {
+  const idEvento = Number(req.params.id);
+  if (!Number.isInteger(idEvento)) return res.status(400).json({ error: 'Identificador inválido' });
+
+  const { rows: eventos } = await pool.query('SELECT id_evento, titulo FROM evento WHERE id_evento = $1', [idEvento]);
+  if (!eventos.length) return res.status(404).json({ error: 'Evento no encontrado' });
+
+  const { rows: inscritos } = await pool.query(
+    `SELECT i.id_inscripcion,
+            i.estado,
+            i.fecha_inscripcion,
+            u.id_usuario,
+            u.nombres,
+            u.apellidos,
+            u.correo,
+            u.grado_seccion,
+            ie.nombre AS institucion,
+            con.id_constancia,
+            con.codigo_verificacion,
+            con.url_pdf
+       FROM inscripcion i
+       JOIN usuario u ON u.id_usuario = i.id_usuario
+       LEFT JOIN institucion_educativa ie ON ie.id_ie = u.id_ie
+       LEFT JOIN constancia con ON con.id_inscripcion = i.id_inscripcion
+      WHERE i.id_evento = $1
+      ORDER BY u.apellidos ASC, u.nombres ASC`,
+    [idEvento]
+  );
+
+  return res.json({
+    evento: eventos[0],
+    total: inscritos.length,
+    inscritos,
+  });
+});
+
+router.post('/:id/imagen', authRequired, requireRole('administrador', 'docente'), async (req, res, next) => {
+  const idEvento = Number(req.params.id);
+  if (!Number.isInteger(idEvento)) return res.status(400).json({ error: 'Identificador inválido' });
+
+  const { rows: eventos } = await pool.query('SELECT id_evento FROM evento WHERE id_evento = $1', [idEvento]);
+  if (!eventos.length) return res.status(404).json({ error: 'Evento no encontrado' });
+
+  const { imagen, imagen_base64, nombre_archivo } = req.body ?? {};
+  const data = imagen || imagen_base64;
+  if (!data) {
+    return res.status(400).json({ error: 'No se proporcionó ningún archivo de imagen' });
+  }
+
+  try {
+    const { url, formato, tamanoMb } = guardarAficheEvento(idEvento, data, nombre_archivo);
+
+    await pool.query('DELETE FROM imagen_evento WHERE id_evento = $1', [idEvento]);
+    await pool.query(
+      'INSERT INTO imagen_evento (id_evento, url, formato, tamano_mb) VALUES ($1, $2, $3, $4)',
+      [idEvento, url, formato, tamanoMb]
+    );
+
+    const eventoActualizado = await obtenerEvento(idEvento);
+    return res.status(201).json({
+      mensaje: 'Afiche subido exitosamente',
+      url_imagen: url,
+      evento: eventoActualizado,
+    });
+  } catch (err) {
+    if (err.status) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    return next(err);
+  }
+});
+
 router.get('/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Identificador inválido' });
@@ -92,9 +191,10 @@ router.post('/:id/inscripciones', authRequired, requireRole('estudiante'), async
   if (!Number.isInteger(idEvento)) return res.status(400).json({ error: 'Identificador inválido' });
 
   try {
+    let constanciaCreada = null;
     await withTransaction(async (client) => {
       const { rows } = await client.query(
-        `SELECT id_evento, cupo_maximo, fecha_limite_inscripcion, estado
+        `SELECT id_evento, titulo, cupo_maximo, fecha_limite_inscripcion, estado
            FROM evento WHERE id_evento = $1 FOR UPDATE`,
         [idEvento],
       );
@@ -122,14 +222,36 @@ router.post('/:id/inscripciones', authRequired, requireRole('estudiante'), async
       );
       if (conteo[0].ocupados >= evento.cupo_maximo) throw errorHttp(409, 'Sin cupos');
 
-      await client.query(
-        `INSERT INTO inscripcion (id_usuario, id_evento) VALUES ($1, $2)`,
+      const { rows: nuevaInsc } = await client.query(
+        `INSERT INTO inscripcion (id_usuario, id_evento) VALUES ($1, $2) RETURNING id_inscripcion`,
         [req.user.id_usuario, idEvento],
+      );
+      const idInscripcion = nuevaInsc[0].id_inscripcion;
+
+      const codigoVerif = `MC-E${idEvento}-${idInscripcion}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+      const { rows: cRows } = await client.query(
+        `INSERT INTO constancia (id_inscripcion, codigo_verificacion, url_pdf)
+         VALUES ($1, $2, $3)
+         RETURNING id_constancia, codigo_verificacion, fecha_emision`,
+        [idInscripcion, codigoVerif, `/api/inscripciones/${idInscripcion}/constancia`],
+      );
+      constanciaCreada = cRows[0];
+
+      await client.query(
+        `INSERT INTO notificacion (id_usuario, id_evento, tipo, mensaje)
+         VALUES ($1, $2, 'inscripcion_confirmada', $3)`,
+        [req.user.id_usuario, idEvento, `Tu inscripción en "${evento.titulo}" ha sido confirmada.`],
+      );
+
+      await client.query(
+        `INSERT INTO log_auditoria (id_usuario, accion, entidad_afectada, id_entidad)
+         VALUES ($1, 'inscribirse', 'inscripcion', $2)`,
+        [req.user.id_usuario, idInscripcion],
       );
     });
 
     const evento = await obtenerEvento(idEvento);
-    return res.status(201).json({ evento });
+    return res.status(201).json({ evento, constancia: constanciaCreada });
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
     if (err.code === '23505') {
@@ -214,5 +336,101 @@ router.delete('/:id', authRequired, requireRole('administrador', 'docente'), asy
   if (!rowCount) return res.status(404).json({ error: 'Evento no encontrado' });
   return res.status(204).end();
 });
+
+// RF-012: Exportar lista de asistencia en CSV
+router.get(
+  '/:id/exportar-asistencia',
+  authRequired,
+  requireRole('administrador', 'docente'),
+  async (req, res) => {
+    const idEvento = Number(req.params.id);
+    if (!Number.isInteger(idEvento)) {
+      return res.status(400).json({ error: 'Identificador inválido' });
+    }
+
+    // Verificar que el evento exista
+    const { rows: eventos } = await pool.query(
+      'SELECT id_evento, titulo, lugar, fecha_inicio, cupo_maximo FROM evento WHERE id_evento = $1',
+      [idEvento],
+    );
+    if (!eventos.length) return res.status(404).json({ error: 'Evento no encontrado' });
+    const evento = eventos[0];
+
+    // Consulta de inscritos: une inscripcion, usuario, institucion_educativa y constancia
+    const { rows: inscritos } = await pool.query(
+      `SELECT
+          ROW_NUMBER() OVER (ORDER BY u.apellidos ASC, u.nombres ASC) AS numero,
+          u.nombres,
+          u.apellidos,
+          u.correo,
+          COALESCE(ie.nombre, 'Mariscal Cáceres') AS institucion,
+          COALESCE(u.grado_seccion, '')             AS grado_seccion,
+          TO_CHAR(i.fecha_inscripcion AT TIME ZONE 'America/Lima', 'DD/MM/YYYY HH24:MI') AS fecha_inscripcion,
+          i.estado,
+          COALESCE(con.codigo_verificacion, '')     AS codigo_constancia
+       FROM inscripcion i
+       JOIN usuario u ON u.id_usuario = i.id_usuario
+       LEFT JOIN institucion_educativa ie ON ie.id_ie = u.id_ie
+       LEFT JOIN constancia con ON con.id_inscripcion = i.id_inscripcion
+      WHERE i.id_evento = $1
+      ORDER BY u.apellidos ASC, u.nombres ASC`,
+      [idEvento],
+    );
+
+    // Encabezado del archivo con metadatos del evento
+    const fechaEvento = new Date(evento.fecha_inicio).toLocaleString('es-PE', {
+      dateStyle: 'long',
+      timeStyle: 'short',
+      timeZone: 'America/Lima',
+    });
+
+    const encabezadosMeta = [
+      ['Evento', evento.titulo],
+      ['Lugar', evento.lugar],
+      ['Fecha y hora', fechaEvento],
+      ['Total de inscritos', String(inscritos.length)],
+      [],  // fila en blanco separadora
+    ];
+
+    const columnas = [
+      'N°',
+      'Nombres',
+      'Apellidos',
+      'Correo Institucional',
+      'Institución Educativa',
+      'Grado y Sección',
+      'Fecha de Inscripción',
+      'Estado',
+      'Código de Constancia',
+      'Asistencia [ ]',
+    ];
+
+    const filasDatos = inscritos.map((r) => [
+      r.numero,
+      r.nombres,
+      r.apellidos,
+      r.correo,
+      r.institucion,
+      r.grado_seccion,
+      r.fecha_inscripcion,
+      r.estado,
+      r.codigo_constancia,
+      '',  // columna de asistencia en blanco para marcar a mano
+    ]);
+
+    // Serializar: bloques de metadatos + columnas + datos
+    const todasLasFilas = [...encabezadosMeta, columnas, ...filasDatos];
+    // Usamos encabezados vacíos y pasamos todo como filas para mantener una sola llamada
+    const csvContent = serializarCsv([], todasLasFilas);
+
+    // Nombre del archivo con fecha de hoy
+    const fechaHoy = new Date().toISOString().slice(0, 10);
+    const nombreArchivo = `asistencia-evento-${idEvento}-${fechaHoy}.csv`;
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${nombreArchivo}"`);
+    return res.send(csvContent);
+  },
+);
 
 export default router;

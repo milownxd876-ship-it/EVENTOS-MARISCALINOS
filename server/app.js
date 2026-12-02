@@ -1,6 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkHealth } from './db.js';
@@ -11,7 +11,18 @@ import inscripcionRoutes from './routes/inscripciones.js';
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
+
+// __dirname de este archivo es <proyecto>/server/
+// uploadImage.js guarda en <proyecto>/server/public/uploads/eventos/
+// así que servimos desde ese mismo directorio
+const serverDir = dirname(fileURLToPath(import.meta.url));
+const publicUploads = join(serverDir, 'public', 'uploads');
+// Crear el árbol completo de uploads al arrancar (incluye el subdirectorio eventos/)
+mkdirSync(join(publicUploads, 'eventos'), { recursive: true });
+app.use('/uploads', express.static(publicUploads));
+
+const root = dirname(serverDir); // raíz del proyecto (para dist/)
 
 app.get('/api/health', async (req, res) => {
   try {
@@ -27,7 +38,6 @@ app.use('/api/eventos', eventoRoutes);
 app.use('/api/categorias', categoriaRoutes);
 app.use('/api', inscripcionRoutes);
 
-const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(root, 'dist');
 if (existsSync(dist)) {
   app.use(express.static(dist));

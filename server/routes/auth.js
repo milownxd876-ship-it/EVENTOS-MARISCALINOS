@@ -35,6 +35,9 @@ router.post('/register', async (req, res) => {
   if (String(contrasena).length < 6) {
     return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres' });
   }
+  if (!acepta_privacidad) {
+    return res.status(400).json({ error: 'Debes aceptar las políticas de privacidad y uso escolar' });
+  }
 
   const email = String(correo).trim().toLowerCase();
   const esInstitucional = email.endsWith(`@${DOMINIO_COLEGIO}`);
@@ -51,8 +54,8 @@ router.post('/register', async (req, res) => {
     idIe = rows[0].id_ie;
   } else {
     if (!id_evento) {
-      return res.status(403).json({
-        error: 'Los estudiantes de otras instituciones solo pueden registrarse para un evento abierto',
+      return res.status(400).json({
+        error: 'Debes seleccionar un evento escolar abierto para registrarte como estudiante de otra institución',
       });
     }
     const { rows: eventos } = await pool.query(
@@ -105,7 +108,7 @@ router.post('/register', async (req, res) => {
     return res.status(201).json({ usuario, token: signToken(usuario) });
   } catch (err) {
     if (err.code === '23505') {
-      return res.status(409).json({ error: 'El correo ya está registrado' });
+      return res.status(409).json({ error: 'El correo electrónico ya se encuentra registrado' });
     }
     throw err;
   }
@@ -128,12 +131,12 @@ router.post('/login', async (req, res) => {
   );
 
   if (!rows.length) {
-    return res.status(401).json({ error: 'Credenciales inválidas' });
+    return res.status(401).json({ error: 'Credenciales inválidas: correo no registrado o contraseña incorrecta' });
   }
 
   const coincide = await bcrypt.compare(String(contrasena), rows[0].contrasena_hash);
   if (!coincide) {
-    return res.status(401).json({ error: 'Credenciales inválidas' });
+    return res.status(401).json({ error: 'Credenciales inválidas: correo no registrado o contraseña incorrecta' });
   }
 
   const usuario = toPublicUser(rows[0]);

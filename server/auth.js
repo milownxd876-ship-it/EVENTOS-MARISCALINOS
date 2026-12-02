@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
+import 'dotenv/config';
 
-const SECRET = process.env.JWT_SECRET;
+const SECRET = process.env.JWT_SECRET || 'dev_jwt_secret_mariscalinos_2026';
 const EXPIRES = process.env.JWT_EXPIRES_IN ?? '8h';
 
 export function signToken(usuario) {
