@@ -10,7 +10,19 @@ import categoriaRoutes from './routes/categorias.js';
 import inscripcionRoutes from './routes/inscripciones.js';
 
 const app = express();
-app.use(cors());
+const allowedOrigins = process.env.ALLOWED_ORIGINS
+  ? process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim())
+  : [];
+app.use(cors({
+  origin: (origin, cb) => {
+    // permitir peticiones sin origin (ej. mobile, curl) y orígenes en lista blanca
+    if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+      return cb(null, true);
+    }
+    cb(new Error(`CORS bloqueado: ${origin}`));
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: '10mb' }));
 
 // __dirname de este archivo es <proyecto>/server/
