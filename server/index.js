@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { closePool } from './db.js';
 import app from './app.js';
+import { inicializarBD } from './setup.js';
 
 if (!process.env.DATABASE_URL) {
   console.error('Falta DATABASE_URL');
@@ -15,6 +16,9 @@ const port = Number(process.env.PORT ?? 4000);
 const server = app.listen(port, () => {
   console.log(`API en http://localhost:${port}`);
 });
+
+// Corre migraciones y seed automáticamente al arrancar
+inicializarBD();
 
 process.on('SIGINT', async () => {
   server.close();
